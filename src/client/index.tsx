@@ -179,14 +179,14 @@ function ensureSettingsStyle() {
   style.textContent = `
 .dsh-wf-card {
   border: 0.5px solid var(--dsw-alias-border-l1);
-  background: var(--dsw-alias-fill-base, #ffffff);
+  background: var(--dsw-alias-bg-layer-1);
   border-radius: var(--dsw-radius-md, 8px);
   list-style: none;
   transition: border-color 0.16s, background 0.16s;
   box-sizing: border-box;
 }
 .dsh-wf-card-open {
-  background: var(--dsw-alias-fill-base, #ffffff);
+  background: var(--dsw-alias-bg-layer-1);
   border-color: var(--dsw-alias-state-business-primary);
 }
 .dsh-wf-header {
@@ -284,7 +284,7 @@ function ensureSettingsStyle() {
   gap: 2px;
   padding: 2px;
   display: inline-flex;
-  background: var(--dsw-alias-fill-base, #ffffff);
+  background: var(--dsw-alias-bg-layer-2);
 }
 .dsh-wf-seg-btn {
   font: inherit;
@@ -309,7 +309,7 @@ function ensureSettingsStyle() {
 .dsh-wf-input {
   box-sizing: border-box;
   border: 0.5px solid var(--dsw-alias-border-l1);
-  background: var(--dsw-alias-fill-base, #ffffff);
+  background: var(--dsw-specific-input-major);
   width: 58px;
   text-align: center;
   color: var(--dsw-alias-label-primary);
@@ -353,10 +353,10 @@ function ensureSettingsStyle() {
   width: 14px;
   left: 3px;
   bottom: 3px;
-  background-color: #ffffff;
+  background-color: var(--dsw-alias-switch-thumb, #ffffff);
   transition: 0.18s cubic-bezier(0.16, 1, 0.3, 1);
   border-radius: 50%;
-  box-shadow: 0 1px 2px rgba(0,0,0,0.18);
+  box-shadow: var(--dsw-shadow-lv1, 0 1px 2px rgba(0,0,0,0.18));
 }
 .dsh-wf-toggle input:checked + .dsh-wf-toggle-track .dsh-wf-toggle-thumb {
   transform: translateX(16px);
@@ -1603,9 +1603,9 @@ function ensureFilesStyle() {
   height: 100%;
   min-height: 0;
   box-sizing: border-box;
-  background: var(--dsw-alias-fill-base, #ffffff);
+  background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-family: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif);
   font-size: 12px;
   line-height: 1.4;
   overflow: hidden;
@@ -1621,7 +1621,7 @@ function ensureFilesStyle() {
   gap: 8px;
   padding: 8px 12px;
   border-bottom: 0.5px solid var(--dsw-alias-border-l1);
-  background: var(--dsw-alias-fill-base, #ffffff);
+  background: var(--dsw-alias-bg-base);
 }
 .dsh-files-header-info {
   flex: 1;
@@ -1661,7 +1661,7 @@ function ensureFilesStyle() {
   gap: 6px;
   padding: 6px 10px;
   border-bottom: 0.5px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-fill-base, #ffffff);
+  background: var(--dsw-alias-bg-base);
   flex-shrink: 0;
 }
 .dsh-files-search-wrap {
@@ -1685,7 +1685,7 @@ function ensureFilesStyle() {
   padding: 0 24px 0 28px;
   border: 0.5px solid var(--dsw-alias-border-l1);
   border-radius: var(--dsw-radius-sm, 6px);
-  background: var(--dsw-alias-fill-base, #ffffff);
+  background: var(--dsw-specific-input-major);
   color: var(--dsw-alias-label-primary);
   font-size: 11px;
   outline: none;
@@ -1693,7 +1693,7 @@ function ensureFilesStyle() {
 }
 .dsh-files-search-input:focus {
   border-color: var(--dsw-alias-state-business-primary);
-  background: var(--dsw-alias-fill-base, #ffffff);
+  background: var(--dsw-specific-input-major);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 18%, transparent);
 }
 .dsh-files-clear-btn {
@@ -1881,7 +1881,7 @@ function ensureFilesStyle() {
   padding: 0 5px;
   border: 0.5px solid var(--dsw-alias-border-l1);
   border-radius: var(--dsw-radius-xs, 3px);
-  background: var(--dsw-alias-fill-base, #ffffff);
+  background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-secondary);
   cursor: pointer;
   transition: all 0.12s cubic-bezier(0.16, 1, 0.3, 1);
@@ -1932,7 +1932,7 @@ function ensureFilesStyle() {
   align-items: center;
   gap: 4px;
   border: 0.5px solid var(--dsw-alias-border-l1);
-  background: var(--dsw-alias-fill-base, #ffffff);
+  background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-state-business-primary);
   cursor: pointer;
   font-size: 10.5px;
@@ -2030,11 +2030,11 @@ function ensureFilesStyle() {
   align-items: center;
   gap: 6px;
   padding: 6px 12px;
-  background: var(--dsw-alias-label-primary);
-  color: var(--dsw-alias-fill-base, #ffffff);
+  background: var(--dsw-alias-toast-bg);
+  color: var(--dsw-alias-toast-label);
   font-size: 11px;
   border-radius: 99px;
-  box-shadow: 0 4px 16px rgba(0,0,0,0.22);
+  box-shadow: var(--dsw-shadow-lv3, 0 12px 32px rgba(0,0,0,0.14));
   animation: dsh-files-fade-in 0.16s cubic-bezier(0.16, 1, 0.3, 1);
   z-index: 100;
   pointer-events: none;
@@ -2095,8 +2095,8 @@ function ensureFilesStyle() {
   gap: 8px;
   padding: 6px 12px;
   font-size: 11.5px;
-  color: var(--dsw-alias-state-danger-primary, #e34c59);
-  background: color-mix(in srgb, var(--dsw-alias-state-danger-primary, #e34c59) 10%, transparent);
+  color: var(--dsw-alias-state-error-primary, #e34c59);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #e34c59) 10%, transparent);
   border-bottom: 0.5px solid var(--dsw-alias-border-l1);
 }
 .dsh-files-banner-close {
