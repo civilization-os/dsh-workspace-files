@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { promises as fsPromises, watch } from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { scanWorkspaceTree } from './files.js'
@@ -10,11 +11,15 @@ export const inject = ['webServer']
 export interface Config {
   maxDepth?: number
   showHidden?: boolean
+  compactFolders?: boolean
+  customIgnored?: string[]
 }
 
 export const Config: Schema<Config> = Schema.object({
   maxDepth: Schema.natural().min(1).max(100).default(16).description('工作区文件树扫描的最大文件夹深度（层级）'),
   showHidden: Schema.boolean().default(false).description('默认是否显示以点开头的隐藏文件'),
+  compactFolders: Schema.boolean().default(true).description('单子目录紧凑折叠显示（如 src/client）'),
+  customIgnored: Schema.array(Schema.string()).default([]).description('自定义忽略的文件或目录名称列表'),
 }).description('工作区文件：浏览与检索工作区文件树')
 
 async function readJsonBody(req: any): Promise<Record<string, any>> {
@@ -79,10 +84,6 @@ function writeJson(res: any, status: number, body: any): void {
   res.end(data)
 }
 
-/**
- * 拒绝工作区之外的目标：files.open 的 path 来自请求体，必须是工作区内的相对/绝对路径，
- * 否则模型或页面脚本可以借宿主进程去打开任意本地路径。
- */
 function assertInsideWorkspace(cwd: string, fullPath: string): void {
   const root = resolve(cwd)
   const target = resolve(fullPath)
@@ -91,10 +92,14 @@ function assertInsideWorkspace(cwd: string, fullPath: string): void {
   if (escaped) throw new Error('Path must stay inside the workspace.')
 }
 
-/**
- * 启动系统文件管理器/默认应用。spawn 在命令不存在时会 emit 'error'，
- * 没有监听器就会变成未捕获异常拖垮宿主进程，因此这里必须兜住。
- */
+function assertValidEntryName(entryName: string): string {
+  const trimmed = entryName.trim()
+  if (!trimmed || trimmed === '.' || trimmed === '..' || /[/\\:\0]/.test(trimmed)) {
+    throw new Error('文件名无效或包含非法字符')
+  }
+  return trimmed
+}
+
 function launch(command: string, args: string[]): void {
   const child = spawn(command, args, { detached: true, stdio: 'ignore' })
   child.on('error', (err: any) => {
@@ -123,29 +128,136 @@ interface CacheEntry {
   result: any
 }
 const scanCache = new Map<string, CacheEntry>()
-const CACHE_TTL_MS = 20_000 // 20 秒热缓存
+const CACHE_TTL_MS = 5_000
+
+const WATCH_IGNORED_SEGMENTS = new Set([
+  '.git',
+  'node_modules',
+  '.pnpm-store',
+  'dist',
+  'build',
+  '.next',
+  '.turbo',
+  '.cache',
+  '__pycache__',
+  '.venv',
+  'venv',
+  'target',
+])
+
+function pruneExpiredCache(now: number): void {
+  for (const [key, entry] of scanCache.entries()) {
+    if (now - entry.timestamp >= CACHE_TTL_MS) {
+      scanCache.delete(key)
+    }
+  }
+}
+
+function invalidateCwdCache(cwd: string): void {
+  const prefix = `${cwd}::`
+  for (const key of scanCache.keys()) {
+    if (key.startsWith(prefix)) {
+      scanCache.delete(key)
+    }
+  }
+}
 
 export function apply(ctx: Context, config: Config = {}): void {
   const liveConfig = {
     maxDepth: typeof config?.maxDepth === 'number' && config.maxDepth > 0 ? config.maxDepth : 16,
     showHidden: Boolean(config?.showHidden),
+    compactFolders: config?.compactFolders !== undefined ? Boolean(config.compactFolders) : true,
+    customIgnored: Array.isArray(config?.customIgnored)
+      ? config.customIgnored.map(s => String(s).trim()).filter(Boolean)
+      : [],
   }
-
-  // 设置表单由 DSH 从本插件导出的 Config schema 自动生成（Host 侧 settings.describe()），
-  // 无需也不存在插件侧的 settings.register()：DSH 的 settings 服务只提供
-  // describe/update/replace/mutate/configure，namespace 就是 profile 里的 entry id。
 
   const webServer = (ctx as any).webServer
   if (!webServer) return
 
+  const handleWatchSse = (req: any, res: any, urlObj: URL) => {
+    const cwd = resolveCwd(ctx, {
+      cwd: urlObj.searchParams.get('cwd') || '',
+      sessionId: urlObj.searchParams.get('sessionId') || '',
+    })
+
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+    })
+    res.write(': connected\n\n')
+
+    let watcher: ReturnType<typeof watch> | null = null
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null
+    let closed = false
+
+    const cleanup = () => {
+      if (closed) return
+      closed = true
+      if (debounceTimer) clearTimeout(debounceTimer)
+      try {
+        watcher?.close()
+      } catch {}
+    }
+
+    const heartbeat = setInterval(() => {
+      if (closed) return
+      try {
+        res.write(': ping\n\n')
+      } catch {
+        cleanup()
+      }
+    }, 25_000)
+
+    try {
+      watcher = watch(cwd, { recursive: true }, (_eventType, filename) => {
+        if (closed) return
+        const rel = typeof filename === 'string' ? filename.replace(/\\/g, '/') : ''
+        if (rel) {
+          const segments = rel.split('/')
+          if (segments.some(seg => WATCH_IGNORED_SEGMENTS.has(seg))) return
+        }
+        if (debounceTimer) clearTimeout(debounceTimer)
+        debounceTimer = setTimeout(() => {
+          if (closed) return
+          invalidateCwdCache(cwd)
+          try {
+            res.write(`event: change\ndata: ${JSON.stringify({ ts: Date.now(), path: rel })}\n\n`)
+          } catch {
+            cleanup()
+          }
+        }, 400)
+      })
+      watcher.on('error', () => {
+        // 某些不支持 recursive watch 的环境静默降级，不拖垮服务
+      })
+    } catch {}
+
+    req.on('close', () => {
+      clearInterval(heartbeat)
+      cleanup()
+    })
+    res.on('close', () => {
+      clearInterval(heartbeat)
+      cleanup()
+    })
+  }
+
   const handleRpc = async (req: any, res: any, prefix: string) => {
+    const urlObj = new URL(req.url ?? '/', 'http://dsh.internal')
+    const pathname = urlObj.pathname
+    const method = pathname.startsWith(prefix) ? pathname.slice(prefix.length) : undefined
+
+    if (req.method === 'GET' && method === 'files.watch') {
+      handleWatchSse(req, res, urlObj)
+      return
+    }
+
     if (req.method !== 'POST') {
       writeJson(res, 405, { ok: false, error: { message: 'Method Not Allowed' } })
       return
     }
-
-    const pathname = new URL(req.url ?? '/', 'http://dsh.internal').pathname
-    const method = pathname.startsWith(prefix) ? pathname.slice(prefix.length) : undefined
 
     if (method === 'config.get') {
       writeJson(res, 200, { ok: true, value: liveConfig })
@@ -157,7 +269,81 @@ export function apply(ctx: Context, config: Config = {}): void {
         const body = await readJsonBody(req)
         if (typeof body.maxDepth === 'number' && body.maxDepth > 0) liveConfig.maxDepth = body.maxDepth
         if (typeof body.showHidden === 'boolean') liveConfig.showHidden = body.showHidden
+        if (typeof body.compactFolders === 'boolean') liveConfig.compactFolders = body.compactFolders
+        if (Array.isArray(body.customIgnored)) {
+          liveConfig.customIgnored = body.customIgnored.map((s: any) => String(s).trim()).filter(Boolean)
+        }
+        scanCache.clear()
         writeJson(res, 200, { ok: true, value: liveConfig })
+      } catch (err: any) {
+        writeJson(res, 500, { ok: false, error: { message: err?.message || String(err) } })
+      }
+      return
+    }
+
+    if (method === 'files.create') {
+      try {
+        const body = await readJsonBody(req)
+        const cwd = resolveCwd(ctx, body)
+        const parentRel = String(body.parentPath || '').trim()
+        const entryName = assertValidEntryName(String(body.name || ''))
+        const isDirectory = Boolean(body.isDirectory)
+
+        const parentAbs = parentRel ? resolve(cwd, parentRel) : resolve(cwd)
+        assertInsideWorkspace(cwd, parentAbs)
+        const targetAbs = join(parentAbs, entryName)
+        assertInsideWorkspace(cwd, targetAbs)
+
+        const exists = await fsPromises.access(targetAbs).then(() => true).catch(() => false)
+        if (exists) {
+          writeJson(res, 409, { ok: false, error: { message: `目标已存在: ${entryName}` } })
+          return
+        }
+
+        if (isDirectory) {
+          await fsPromises.mkdir(targetAbs, { recursive: false })
+        } else {
+          await fsPromises.writeFile(targetAbs, '', 'utf8')
+        }
+        invalidateCwdCache(cwd)
+        const relPath = relative(resolve(cwd), targetAbs).replace(/\\/g, '/')
+        writeJson(res, 200, { ok: true, value: { path: relPath, isDirectory } })
+      } catch (err: any) {
+        writeJson(res, 500, { ok: false, error: { message: err?.message || String(err) } })
+      }
+      return
+    }
+
+    if (method === 'files.rename') {
+      try {
+        const body = await readJsonBody(req)
+        const cwd = resolveCwd(ctx, body)
+        const rawPath = String(body.path || '').trim()
+        if (!rawPath) {
+          writeJson(res, 400, { ok: false, error: { message: 'Missing path parameter' } })
+          return
+        }
+        const newName = assertValidEntryName(String(body.newName || ''))
+        const oldAbs = isAbsolute(rawPath) ? rawPath : resolve(cwd, rawPath)
+        assertInsideWorkspace(cwd, oldAbs)
+        if (resolve(cwd) === resolve(oldAbs)) {
+          writeJson(res, 400, { ok: false, error: { message: '不能重命名工作区根目录' } })
+          return
+        }
+        const newAbs = join(dirname(oldAbs), newName)
+        assertInsideWorkspace(cwd, newAbs)
+
+        if (resolve(oldAbs) !== resolve(newAbs)) {
+          const exists = await fsPromises.access(newAbs).then(() => true).catch(() => false)
+          if (exists) {
+            writeJson(res, 409, { ok: false, error: { message: `目标名称已存在: ${newName}` } })
+            return
+          }
+          await fsPromises.rename(oldAbs, newAbs)
+          invalidateCwdCache(cwd)
+        }
+        const relPath = relative(resolve(cwd), newAbs).replace(/\\/g, '/')
+        writeJson(res, 200, { ok: true, value: { path: relPath } })
       } catch (err: any) {
         writeJson(res, 500, { ok: false, error: { message: err?.message || String(err) } })
       }
@@ -181,7 +367,6 @@ export function apply(ctx: Context, config: Config = {}): void {
 
         if (process.platform === 'win32') {
           const winPath = fullPath.replace(/\//g, '\\')
-          // explorer.exe 自己解析路径，不再经过 cmd.exe 的字符串拼接，避免 & | ^ 等注入
           const args = action === 'reveal' && !isDirectory ? [`/select,${winPath}`] : [winPath]
           launch('explorer.exe', args)
         } else if (process.platform === 'darwin') {
@@ -216,10 +401,14 @@ export function apply(ctx: Context, config: Config = {}): void {
       const showHidden = typeof body.showHidden === 'boolean' ? body.showHidden : liveConfig.showHidden
       const showIgnored = Boolean(body.showIgnored)
       const maxDepth = typeof body.maxDepth === 'number' && body.maxDepth > 0 ? body.maxDepth : liveConfig.maxDepth
+      const customIgnored = Array.isArray(body.customIgnored)
+        ? body.customIgnored.map((s: any) => String(s).trim()).filter(Boolean)
+        : liveConfig.customIgnored
       const forceRefresh = Boolean(body.forceRefresh)
 
-      const cacheKey = `${cwd}::${showHidden}::${showIgnored}::${maxDepth}`
+      const cacheKey = `${cwd}::${showHidden}::${showIgnored}::${maxDepth}::${customIgnored.join(',')}`
       const now = Date.now()
+      pruneExpiredCache(now)
 
       if (!forceRefresh) {
         const cached = scanCache.get(cacheKey)
@@ -233,6 +422,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         showHidden,
         showIgnored,
         maxDepth,
+        customIgnored,
       })
 
       scanCache.set(cacheKey, { timestamp: now, result })
@@ -242,11 +432,9 @@ export function apply(ctx: Context, config: Config = {}): void {
     }
   }
 
-  // 注册 /dsh-workspace-files/api/ 前缀
   ctx.effect(() => webServer.register({
     kind: 'prefix',
     path: '/dsh-workspace-files/api',
     handler: (req: any, res: any) => handleRpc(req, res, '/dsh-workspace-files/api/'),
   }), 'dsh-workspace-files: /dsh-workspace-files/api routes')
 }
-

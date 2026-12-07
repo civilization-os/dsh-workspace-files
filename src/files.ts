@@ -1,5 +1,5 @@
 import { promises as fs } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 export interface FileItem {
   name: string
@@ -15,6 +15,7 @@ export interface WorkspaceFilesResult {
   items: FileItem[]
   totalFiles: number
   totalDirs: number
+  truncated?: boolean
 }
 
 // 常见大型构建产物、虚拟环境、开发缓存与三方依赖黑名单目录
@@ -66,7 +67,7 @@ const DEFAULT_IGNORED_DIRS = new Set([
 
 function isWithin(parent: string, child: string): boolean {
   const rel = relative(parent, child)
-  return !rel.startsWith('..') && !rel.includes(':')
+  return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
 }
 
 // 快速解析工作区根目录的 .gitignore，避免深入被 git 忽略的庞大目录
@@ -87,24 +88,35 @@ async function loadGitIgnoreNames(rootDir: string): Promise<Set<string>> {
   return names
 }
 
+const MAX_NODES_SAFETY_LIMIT = 30000 // 防爆保护阈值
+const MAX_STAT_FILES_LIMIT = 2500    // 超过此文件数不再采集 stat 大小，保证大型仓库秒开
+
 export async function scanWorkspaceTree(
   cwd: string,
-  options: { maxDepth?: number; showHidden?: boolean; showIgnored?: boolean } = {},
+  options: { maxDepth?: number; showHidden?: boolean; showIgnored?: boolean; customIgnored?: string[] } = {},
 ): Promise<WorkspaceFilesResult> {
   const root = resolve(cwd)
   const maxDepth = options.maxDepth ?? 16
   const showHidden = options.showHidden ?? false
   const showIgnored = options.showIgnored ?? false
+  const customIgnoredSet = new Set(
+    (options.customIgnored || []).map(s => s.trim()).filter(Boolean),
+  )
 
   const gitIgnoredNames = showIgnored ? new Set<string>() : await loadGitIgnoreNames(root)
 
   let totalFiles = 0
   let totalDirs = 0
   let totalNodes = 0
-  const MAX_NODES_SAFETY_LIMIT = 30000 // 防爆保护阈值
+  let truncated = false
+  const statQueue: Array<{ fullPath: string; item: FileItem }> = []
 
   async function walk(dirPath: string, currentDepth: number): Promise<FileItem[]> {
-    if (currentDepth > maxDepth || totalNodes >= MAX_NODES_SAFETY_LIMIT) return []
+    if (currentDepth > maxDepth) return []
+    if (totalNodes >= MAX_NODES_SAFETY_LIMIT) {
+      truncated = true
+      return []
+    }
 
     let dirents: import('node:fs').Dirent[]
     try {
@@ -117,7 +129,10 @@ export async function scanWorkspaceTree(
     const fileItems: FileItem[] = []
 
     for (const ent of dirents) {
-      if (totalNodes >= MAX_NODES_SAFETY_LIMIT) break
+      if (totalNodes >= MAX_NODES_SAFETY_LIMIT) {
+        truncated = true
+        break
+      }
 
       const name = ent.name
 
@@ -126,9 +141,10 @@ export async function scanWorkspaceTree(
         if (!showIgnored) continue
       }
 
-      // 忽略目录及 .gitignore 规则过滤
+      // 忽略目录及 .gitignore / 自定义忽略规则过滤
       if (!showIgnored) {
         if (ent.isDirectory() && DEFAULT_IGNORED_DIRS.has(name)) continue
+        if (customIgnoredSet.has(name)) continue
         if (gitIgnoredNames.has(name)) continue
       }
 
@@ -151,11 +167,15 @@ export async function scanWorkspaceTree(
       } else {
         totalFiles += 1
         totalNodes += 1
-        fileItems.push({
+        const item: FileItem = {
           name,
           path: relPath,
           isDirectory: false,
-        })
+        }
+        if (statQueue.length < MAX_STAT_FILES_LIMIT) {
+          statQueue.push({ fullPath, item })
+        }
+        fileItems.push(item)
       }
     }
 
@@ -172,10 +192,28 @@ export async function scanWorkspaceTree(
 
   const items = await walk(root, 1)
 
+  // 对中小型项目并发采集文件大小（分批避免打开过多句柄）
+  if (totalFiles <= MAX_STAT_FILES_LIMIT && statQueue.length > 0) {
+    const BATCH_SIZE = 64
+    for (let i = 0; i < statQueue.length; i += BATCH_SIZE) {
+      const batch = statQueue.slice(i, i + BATCH_SIZE)
+      await Promise.all(
+        batch.map(async ({ fullPath, item }) => {
+          try {
+            const st = await fs.lstat(fullPath)
+            item.size = st.size
+            item.mtime = st.mtimeMs
+          } catch {}
+        }),
+      )
+    }
+  }
+
   return {
     root,
     items,
     totalFiles,
     totalDirs,
+    truncated,
   }
 }

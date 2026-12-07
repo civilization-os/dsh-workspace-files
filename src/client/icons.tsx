@@ -54,7 +54,7 @@ export function IconCollapseAll({ size = 13 }: { size?: number }): JSX.Element {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
       <polyline points="4 6 8 2 12 6" />
-      <polyline points="4 12 8 8 12 8" />
+      <polyline points="4 12 8 8 12 12" />
     </svg>
   )
 }
@@ -220,6 +220,48 @@ export function IconExternalApp({ size = 12 }: { size?: number }): JSX.Element {
       <path d="M12.5 9.5v3.25a1.25 1.25 0 01-1.25 1.25H3.25A1.25 1.25 0 012 12.75V4.75A1.25 1.25 0 013.25 3.5H6.5" />
       <polyline points="10 2 14 2 14 6" />
       <line x1="6.5" y1="9.5" x2="13.5" y2="2.5" />
+    </svg>
+  )
+}
+
+export function IconTarget({ size = 13 }: { size?: number }): JSX.Element {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
+      <circle cx="8" cy="8" r="5" />
+      <circle cx="8" cy="8" r="1.5" fill="currentColor" />
+      <line x1="8" y1="1.5" x2="8" y2="3" />
+      <line x1="8" y1="13" x2="8" y2="14.5" />
+      <line x1="1.5" y1="8" x2="3" y2="8" />
+      <line x1="13" y1="8" x2="14.5" y2="8" />
+    </svg>
+  )
+}
+
+export function IconNewFile({ size = 13 }: { size?: number }): JSX.Element {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
+      <path d="M9.5 1.5H4a1.5 1.5 0 00-1.5 1.5v10A1.5 1.5 0 004 14.5h8a1.5 1.5 0 001.5-1.5V5.5L9.5 1.5z" />
+      <polyline points="9.5 1.5 9.5 5.5 13.5 5.5" />
+      <line x1="8" y1="8" x2="8" y2="12" />
+      <line x1="6" y1="10" x2="10" y2="10" />
+    </svg>
+  )
+}
+
+export function IconNewFolder({ size = 13 }: { size?: number }): JSX.Element {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
+      <path d="M1.5 3.5A1.5 1.5 0 013 2h3l1.5 2H13a1.5 1.5 0 011.5 1.5v7A1.5 1.5 0 0113 14H3a1.5 1.5 0 01-1.5-1.5v-9z" />
+      <line x1="8" y1="6.8" x2="8" y2="10.8" />
+      <line x1="6" y1="8.8" x2="10" y2="8.8" />
+    </svg>
+  )
+}
+
+export function IconEdit({ size = 13 }: { size?: number }): JSX.Element {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
+      <path d="M11.5 2.5a1.5 1.5 0 012.12 2.12L5.5 12.74l-3 .76.76-3L11.5 2.5z" />
     </svg>
   )
 }
