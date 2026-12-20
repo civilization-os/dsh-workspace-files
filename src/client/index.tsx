@@ -86,11 +86,20 @@ function WorkspaceFilesTabTitle({ useTabInfo }: any): JSX.Element {
   )
 }
 
+function selectSessionCwd(sessions: any, id?: string): string | undefined {
+  if (!id || !sessions) return undefined
+  return (
+    sessions.projectionsBySession?.[id]?.values?.workingDirectory ??
+    sessions.byId?.[id]?.projectionValues?.workingDirectory ??
+    sessions.byId?.[id]?.cwd
+  )
+}
+
 function WorkspaceFilesTabBody(props: any): JSX.Element {
   const { sessionId, useSessions, useTabInfo } = props
   const tabInfo = useTabInfo ? useTabInfo() : null
   const tabActions = tabInfo?.tab?.actions
-  const sessionCwd = useSessions ? useSessions((sessions: any) => sessions?.byId?.[sessionId]?.cwd) : undefined
+  const sessionCwd = useSessions ? useSessions((sessions: any) => selectSessionCwd(sessions, sessionId)) : undefined
 
   return (
     <WorkspaceFilesView
@@ -119,6 +128,7 @@ export function apply(ctx: Context): void {
       priority: 'extension',
       title: () => m.tabTitle,
       guide: [{
+        id: 'workspace',
         order: 10,
         title: () => m.tabTitle,
         description: () => m.tabGuideDesc,
@@ -138,11 +148,9 @@ export function apply(ctx: Context): void {
   }
 
   if (slots) {
-    ctx.effect(() => slots.inject('settings.plugins.tab', () => slots.register({
-      name: 'settings.plugins.tab',
-      id: 'workspace-files',
-      order: 20,
-      label: () => m.panelTitle,
+    ctx.effect(() => slots.inject('plugins.bundle.config', () => slots.register({
+      name: 'plugins.bundle.config',
+      key: OFFICIAL_FILES_TAB_ID,
     }, WorkspaceFilesSettingsCard)), 'dsh-workspace-files: settings card')
   }
 }

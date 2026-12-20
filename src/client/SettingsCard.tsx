@@ -13,9 +13,9 @@ import type { WorkspaceFilesConfig } from './types.js'
 
 declare const __PLUGIN_VERSION__: string
 
-export function WorkspaceFilesSettingsCard(): JSX.Element {
+export function WorkspaceFilesSettingsCard(props?: { view?: string }): JSX.Element {
   const m = getMessages()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(props?.view === 'page')
   const [config, setConfig] = useState<WorkspaceFilesConfig>(() => loadWorkspaceFilesConfig())
   const [ignoredText, setIgnoredText] = useState(() => loadWorkspaceFilesConfig().customIgnored.join(', '))
   const [savedTick, setSavedTick] = useState(false)

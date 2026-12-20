@@ -1,6 +1,6 @@
 {
   "name": "@civilization/dsh-workspace-files",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "全量工作区文件树浏览、模糊即时检索与 @-mention 会话一键引用。",
   "type": "module",
   "main": "lib/index.js",
@@ -22,7 +22,7 @@
   ],
   "engines": {
     "node": ">=20",
-    "dsh": ">=0.2.0 <0.3.0"
+    "dsh": ">=0.3.0-0 <0.4.0"
   },
   "dsh": {
     "bundle": {
@@ -31,8 +31,10 @@
     "client": {
       "platform": "web",
       "inject": [
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
         "@deepseek-ai/dsh-client-ui-settings",
-        "@deepseek-ai/dsh-client-ui-settings-plugins"
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
       ]
     }
   },
@@ -42,14 +44,14 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "3.18.2"
+    "@deepseek-ai/schemastery": "^3.20.1"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": ">=4.0.0",
+    "@deepseek-ai/cordis": ">=4.0.0 <5.0.0-0",
     "react": ">=18.0.0"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "^4.0.2",
+    "@deepseek-ai/cordis": "~4.2.1",
     "@types/node": "^22.20.2",
     "@types/react": "~18.3.1",
     "react": "^18.2.0",
