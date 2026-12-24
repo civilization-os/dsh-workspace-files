@@ -55,3 +55,16 @@ export interface InlinePromptState {
   targetPath: string
   initialValue: string
 }
+
+export interface ContentSearchHit {
+  name: string
+  path: string
+  line: number
+  preview: string
+}
+
+export interface ContentSearchResult {
+  engine: 'rg' | 'node'
+  hits: ContentSearchHit[]
+  truncated: boolean
+}

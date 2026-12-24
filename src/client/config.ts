@@ -3,7 +3,7 @@ import type { WorkspaceFilesConfig } from './types.js'
 const CONFIG_STORAGE_KEY = 'dsh_workspace_files_config'
 export const DEFAULT_CONFIG: WorkspaceFilesConfig = {
   maxDepth: 16,
-  showHidden: false,
+  showHidden: true,
   compactFolders: true,
   customIgnored: [],
 }
@@ -13,7 +13,7 @@ function normalizeConfig(raw: any): WorkspaceFilesConfig {
     maxDepth: typeof raw?.maxDepth === 'number' && raw.maxDepth > 0 && raw.maxDepth <= 100
       ? raw.maxDepth
       : DEFAULT_CONFIG.maxDepth,
-    showHidden: Boolean(raw?.showHidden),
+    showHidden: typeof raw?.showHidden === 'boolean' ? raw.showHidden : DEFAULT_CONFIG.showHidden,
     compactFolders: raw?.compactFolders !== undefined ? Boolean(raw.compactFolders) : DEFAULT_CONFIG.compactFolders,
     customIgnored: Array.isArray(raw?.customIgnored)
       ? raw.customIgnored.map((s: any) => String(s).trim()).filter(Boolean)

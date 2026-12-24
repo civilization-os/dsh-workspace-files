@@ -6,10 +6,8 @@ import {
   FileGlyphIcon,
   IconAt,
   IconChevronRight,
-  IconCopy,
-  IconExplorer,
-  IconExternalApp,
   IconFolder,
+  IconTarget,
 } from './icons.js'
 import { formatMentionText } from './mention.js'
 import { formatFileSize } from './tree-utils.js'
@@ -20,6 +18,9 @@ interface FileTreeRowProps {
   query: string
   isSelected: boolean
   isFocused: boolean
+  isLocated?: boolean
+  showLocate?: boolean
+  onLocate?: (e: React.MouseEvent, item: FileItem) => void
   onSelect: (path: string) => void
   onToggleExpand: (path: string) => void
   onOpenFile: (path: string) => void
@@ -30,31 +31,75 @@ interface FileTreeRowProps {
   onContextMenu: (e: React.MouseEvent, item: FileItem) => void
 }
 
+const INDENT_STEP = 14
+const BASE_PAD = 8
+
+function IndentGuides({ depth }: { depth: number }): JSX.Element | null {
+  if (depth <= 0) return null
+  const lines: JSX.Element[] = []
+  for (let i = 0; i < depth; i += 1) {
+    lines.push(
+      <span
+        key={i}
+        className="dsh-files-indent-guide"
+        aria-hidden="true"
+        style={{ left: `${BASE_PAD + i * INDENT_STEP + 5}px` }}
+      />,
+    )
+  }
+  return <>{lines}</>
+}
+
 export const FileTreeRow = memo(function FileTreeRow(props: FileTreeRowProps): JSX.Element {
   const {
     row,
     query,
     isSelected,
     isFocused,
+    isLocated = false,
+    showLocate = false,
+    onLocate,
     onSelect,
     onToggleExpand,
     onOpenFile,
     onMention,
-    onRevealInExplorer,
-    onOpenDefaultApp,
-    onCopyPath,
     onContextMenu,
   } = props
 
   const m = getMessages()
-  const indentPx = row.depth * 14 + 8
-  const stateCls = `${isSelected ? ' is-selected' : ''}${isFocused ? ' is-focused' : ''}`
+  const indentPx = row.depth * INDENT_STEP + BASE_PAD
+  const stateCls = `${isSelected ? ' is-selected' : ''}${isFocused ? ' is-focused' : ''}${isLocated ? ' is-located' : ''}`
 
   const handleDragStart = (e: React.DragEvent) => {
     const mention = formatMentionText(row.path, row.isDirectory)
     e.dataTransfer.setData('text/plain', mention)
     e.dataTransfer.effectAllowed = 'copy'
   }
+
+  const actions = (
+    <div className="dsh-files-row-actions">
+      {showLocate && onLocate && (
+        <button
+          type="button"
+          className="dsh-files-action-btn dsh-files-action-locate"
+          onClick={e => onLocate(e, row.item)}
+          title={m.locateInTreeTip}
+          aria-label={m.locateInTreeTip}
+        >
+          <IconTarget size={12} />
+        </button>
+      )}
+      <button
+        type="button"
+        className="dsh-files-action-btn dsh-files-action-at"
+        onClick={e => onMention(e, row.item)}
+        title={row.isDirectory ? m.mentionDirTip : m.mentionFileTip}
+        aria-label={row.isDirectory ? m.mentionDirTip : m.mentionFileTip}
+      >
+        <IconAt size={12} />
+      </button>
+    </div>
+  )
 
   if (row.isDirectory) {
     return (
@@ -70,6 +115,7 @@ export const FileTreeRow = memo(function FileTreeRow(props: FileTreeRowProps): J
         }}
         onContextMenu={e => onContextMenu(e, row.item)}
       >
+        <IndentGuides depth={row.depth} />
         <span className={`dsh-files-chevron-wrap ${row.isExpanded ? 'is-expanded' : ''}`}>
           <IconChevronRight size={11} />
         </span>
@@ -80,42 +126,7 @@ export const FileTreeRow = memo(function FileTreeRow(props: FileTreeRowProps): J
           <HighlightText text={row.displayName} query={query} />
         </span>
         <span className="dsh-files-count-badge">{row.childCount}</span>
-
-        <div className="dsh-files-row-actions">
-          <button
-            type="button"
-            className="dsh-files-action-btn dsh-files-action-at"
-            onClick={e => onMention(e, row.item)}
-            title={m.mentionDirTip}
-          >
-            <IconAt size={12} />
-            <span className="dsh-files-action-at-text">{m.atShort}</span>
-          </button>
-          <button
-            type="button"
-            className="dsh-files-action-btn"
-            onClick={e => onRevealInExplorer(e, row.item)}
-            title={m.revealDirTip}
-          >
-            <IconExplorer size={12} />
-          </button>
-          <button
-            type="button"
-            className="dsh-files-action-btn"
-            onClick={e => onOpenDefaultApp(e, row.item)}
-            title={m.openDefaultTip}
-          >
-            <IconExternalApp size={12} />
-          </button>
-          <button
-            type="button"
-            className="dsh-files-action-btn"
-            onClick={e => onCopyPath(e, row.path)}
-            title={m.copyRelTip}
-          >
-            <IconCopy size={12} />
-          </button>
-        </div>
+        {actions}
       </div>
     )
   }
@@ -134,54 +145,19 @@ export const FileTreeRow = memo(function FileTreeRow(props: FileTreeRowProps): J
       onContextMenu={e => onContextMenu(e, row.item)}
       title={row.path}
     >
+      <IndentGuides depth={row.depth} />
       <span className="dsh-files-file-glyph">
         <FileGlyphIcon filename={row.name} size={14} />
       </span>
       <span className="dsh-files-name">
         <HighlightText text={row.displayName} query={query} />
       </span>
-
       {row.size !== undefined && (
         <span className="dsh-files-size" title={`${row.size} B`}>
           {formatFileSize(row.size)}
         </span>
       )}
-
-      <div className="dsh-files-row-actions">
-        <button
-          type="button"
-          className="dsh-files-action-btn dsh-files-action-at"
-          onClick={e => onMention(e, row.item)}
-          title={m.mentionFileTip}
-        >
-          <IconAt size={12} />
-          <span className="dsh-files-action-at-text">{m.atShort}</span>
-        </button>
-        <button
-          type="button"
-          className="dsh-files-action-btn"
-          onClick={e => onRevealInExplorer(e, row.item)}
-          title={m.revealFileTip}
-        >
-          <IconExplorer size={12} />
-        </button>
-        <button
-          type="button"
-          className="dsh-files-action-btn"
-          onClick={e => onOpenDefaultApp(e, row.item)}
-          title={m.openDefaultTip}
-        >
-          <IconExternalApp size={12} />
-        </button>
-        <button
-          type="button"
-          className="dsh-files-action-btn"
-          onClick={e => onCopyPath(e, row.path)}
-          title={m.copyRelTip}
-        >
-          <IconCopy size={12} />
-        </button>
-      </div>
+      {actions}
     </div>
   )
 }, (prev, next) => {
@@ -194,6 +170,8 @@ export const FileTreeRow = memo(function FileTreeRow(props: FileTreeRowProps): J
     prev.row.size === next.row.size &&
     prev.query === next.query &&
     prev.isSelected === next.isSelected &&
-    prev.isFocused === next.isFocused
+    prev.isFocused === next.isFocused &&
+    prev.isLocated === next.isLocated &&
+    prev.showLocate === next.showLocate
   )
 })

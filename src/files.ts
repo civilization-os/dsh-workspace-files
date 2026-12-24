@@ -1,5 +1,19 @@
+import { spawn } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+
+export interface ContentSearchHit {
+  name: string
+  path: string
+  line: number
+  preview: string
+}
+
+export interface ContentSearchResult {
+  engine: 'rg' | 'node'
+  hits: ContentSearchHit[]
+  truncated: boolean
+}
 
 export interface FileItem {
   name: string
@@ -97,7 +111,7 @@ export async function scanWorkspaceTree(
 ): Promise<WorkspaceFilesResult> {
   const root = resolve(cwd)
   const maxDepth = options.maxDepth ?? 16
-  const showHidden = options.showHidden ?? false
+  const showHidden = options.showHidden ?? true
   const showIgnored = options.showIgnored ?? false
   const customIgnoredSet = new Set(
     (options.customIgnored || []).map(s => s.trim()).filter(Boolean),
@@ -216,4 +230,175 @@ export async function scanWorkspaceTree(
     totalDirs,
     truncated,
   }
+}
+
+const MAX_CONTENT_HITS = 100
+const MAX_CONTENT_FILE_BYTES = 512 * 1024
+const MAX_CONTENT_FILES_SCANNED = 4000
+const MAX_CONTENT_TIME_MS = 2500
+
+function tryRipgrep(
+  root: string,
+  query: string,
+  options: { showHidden: boolean; customIgnored: string[]; maxHits: number },
+): Promise<ContentSearchResult | null> {
+  return new Promise(resolvePromise => {
+    const args = [
+      '--no-heading',
+      '--with-filename',
+      '--line-number',
+      '--fixed-strings',
+      '--ignore-case',
+      '--color=never',
+      '--max-filesize=1M',
+      '--max-count=1',
+      '--max-columns=240',
+      '--max-columns-preview',
+    ]
+    if (options.showHidden) args.push('--hidden')
+    for (const dir of DEFAULT_IGNORED_DIRS) args.push(`--glob=!${dir}/**`)
+    for (const ign of options.customIgnored) args.push(`--glob=!${ign}`, `--glob=!${ign}/**`)
+    args.push('--', query, '.')
+
+    let proc
+    try {
+      proc = spawn('rg', args, { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] })
+    } catch {
+      resolvePromise(null)
+      return
+    }
+
+    let settled = false
+    let buf = ''
+    const hits: ContentSearchHit[] = []
+    let truncated = false
+    const timer = setTimeout(() => {
+      truncated = true
+      try { proc.kill() } catch {}
+    }, MAX_CONTENT_TIME_MS)
+
+    const finish = (result: ContentSearchResult | null) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolvePromise(result)
+    }
+
+    const consumeLine = (rawLine: string) => {
+      if (!rawLine || hits.length >= options.maxHits) {
+        if (hits.length >= options.maxHits) truncated = true
+        return
+      }
+      // Format: path:line:text
+      const m = rawLine.match(/^(.*?):(\d+):(.*)$/)
+      if (!m) return
+      const rel = m[1].replace(/^\.[/\\]/, '').replace(/\\/g, '/')
+      const lineNum = Number(m[2]) || 1
+      const preview = m[3].trim().slice(0, 180)
+      const slash = rel.lastIndexOf('/')
+      const name = slash >= 0 ? rel.slice(slash + 1) : rel
+      hits.push({ name, path: rel, line: lineNum, preview })
+      if (hits.length >= options.maxHits) {
+        truncated = true
+        try { proc.kill() } catch {}
+      }
+    }
+
+    proc.stdout?.on('data', (chunk: Buffer) => {
+      buf += chunk.toString('utf8')
+      let nl = buf.indexOf('\n')
+      while (nl !== -1) {
+        consumeLine(buf.slice(0, nl).replace(/\r$/, ''))
+        buf = buf.slice(nl + 1)
+        nl = buf.indexOf('\n')
+      }
+    })
+    proc.on('error', () => finish(null))
+    proc.on('close', code => {
+      if (buf.trim()) consumeLine(buf.replace(/\r$/, ''))
+      // rg returns 0 for matches, 1 for no matches, 2 for errors
+      if (code === 2 && hits.length === 0) finish(null)
+      else finish({ engine: 'rg', hits, truncated })
+    })
+  })
+}
+
+export async function searchWorkspaceContent(
+  cwd: string,
+  query: string,
+  options: { showHidden?: boolean; showIgnored?: boolean; customIgnored?: string[]; maxHits?: number } = {},
+): Promise<ContentSearchResult> {
+  const root = resolve(cwd)
+  const trimmed = String(query || '').trim()
+  const maxHits = Math.min(Math.max(Number(options.maxHits) || MAX_CONTENT_HITS, 1), 200)
+  if (trimmed.length < 2) return { engine: 'rg', hits: [], truncated: false }
+
+  const showHidden = options.showHidden ?? true
+  const customIgnored = (options.customIgnored || []).map(s => s.trim()).filter(Boolean)
+
+  // Fast path: ripgrep
+  const rgResult = await tryRipgrep(root, trimmed, { showHidden, customIgnored, maxHits })
+  if (rgResult) return rgResult
+
+  // Fallback: bounded async Node scan
+  const gitIgnoredNames = options.showIgnored ? new Set<string>() : await loadGitIgnoreNames(root)
+  const customIgnoredSet = new Set(customIgnored)
+  const lower = trimmed.toLowerCase()
+  const hits: ContentSearchHit[] = []
+  let truncated = false
+  let scannedFiles = 0
+  const deadline = Date.now() + MAX_CONTENT_TIME_MS
+
+  async function walk(dirPath: string, depth: number): Promise<void> {
+    if (depth > 16 || truncated || Date.now() > deadline || scannedFiles >= MAX_CONTENT_FILES_SCANNED) {
+      if (Date.now() > deadline || scannedFiles >= MAX_CONTENT_FILES_SCANNED) truncated = true
+      return
+    }
+    let entries
+    try {
+      entries = await fs.readdir(dirPath, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (truncated || Date.now() > deadline || scannedFiles >= MAX_CONTENT_FILES_SCANNED) {
+        truncated = true
+        return
+      }
+      if (!showHidden && entry.name.startsWith('.')) continue
+      if (customIgnoredSet.has(entry.name)) continue
+      const fullPath = join(dirPath, entry.name)
+      if (!isWithin(root, fullPath)) continue
+      if (entry.isDirectory()) {
+        if (DEFAULT_IGNORED_DIRS.has(entry.name) || gitIgnoredNames.has(entry.name)) continue
+        await walk(fullPath, depth + 1)
+      } else if (entry.isFile()) {
+        if (gitIgnoredNames.has(entry.name)) continue
+        let stat
+        try { stat = await fs.stat(fullPath) } catch { continue }
+        if (stat.size === 0 || stat.size > MAX_CONTENT_FILE_BYTES) continue
+        scannedFiles += 1
+        let buf
+        try { buf = await fs.readFile(fullPath) } catch { continue }
+        // Skip binary files containing null bytes in the first 4KB
+        if (buf.subarray(0, Math.min(buf.length, 4096)).includes(0)) continue
+        const text = buf.toString('utf8')
+        const idx = text.toLowerCase().indexOf(lower)
+        if (idx === -1) continue
+        const lineStart = text.lastIndexOf('\n', idx) + 1
+        const lineEnd = text.indexOf('\n', idx)
+        const lineText = text.slice(lineStart, lineEnd === -1 ? text.length : lineEnd).trim().slice(0, 180)
+        const lineNum = text.slice(0, lineStart).split('\n').length
+        const rel = relative(root, fullPath).replace(/\\/g, '/')
+        hits.push({ name: entry.name, path: rel, line: lineNum, preview: lineText })
+        if (hits.length >= maxHits) {
+          truncated = true
+          return
+        }
+      }
+    }
+  }
+
+  await walk(root, 0)
+  return { engine: 'node', hits, truncated }
 }

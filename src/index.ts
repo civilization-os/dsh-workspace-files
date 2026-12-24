@@ -3,7 +3,7 @@ import { promises as fsPromises, watch } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import { scanWorkspaceTree } from './files.js'
+import { scanWorkspaceTree, searchWorkspaceContent } from './files.js'
 
 export const name = '@civilization/dsh-workspace-files'
 export const inject = ['webServer']
@@ -17,7 +17,7 @@ export interface Config {
 
 export const Config: Schema<Config> = Schema.object({
   maxDepth: Schema.natural().min(1).max(100).default(16).description('工作区文件树扫描的最大文件夹深度（层级）'),
-  showHidden: Schema.boolean().default(false).description('默认是否显示以点开头的隐藏文件'),
+  showHidden: Schema.boolean().default(true).description('默认是否显示以点开头的隐藏文件'),
   compactFolders: Schema.boolean().default(true).description('单子目录紧凑折叠显示（如 src/client）'),
   customIgnored: Schema.array(Schema.string()).default([]).description('自定义忽略的文件或目录名称列表'),
 }).description('工作区文件：浏览与检索工作区文件树')
@@ -153,8 +153,13 @@ function pruneExpiredCache(now: number): void {
   }
 }
 
+function normalizeCacheCwd(cwd: string): string {
+  const abs = resolve(cwd)
+  return process.platform === 'win32' ? abs.toLowerCase() : abs
+}
+
 function invalidateCwdCache(cwd: string): void {
-  const prefix = `${cwd}::`
+  const prefix = `${normalizeCacheCwd(cwd)}::`
   for (const key of scanCache.keys()) {
     if (key.startsWith(prefix)) {
       scanCache.delete(key)
@@ -165,7 +170,7 @@ function invalidateCwdCache(cwd: string): void {
 export function apply(ctx: Context, config: Config = {}): void {
   const liveConfig = {
     maxDepth: typeof config?.maxDepth === 'number' && config.maxDepth > 0 ? config.maxDepth : 16,
-    showHidden: Boolean(config?.showHidden),
+    showHidden: config?.showHidden !== undefined ? Boolean(config.showHidden) : true,
     compactFolders: config?.compactFolders !== undefined ? Boolean(config.compactFolders) : true,
     customIgnored: Array.isArray(config?.customIgnored)
       ? config.customIgnored.map(s => String(s).trim()).filter(Boolean)
@@ -175,17 +180,18 @@ export function apply(ctx: Context, config: Config = {}): void {
   const webServer = (ctx as any).webServer
   if (!webServer) return
 
-  const handleWatchSse = (req: any, res: any, urlObj: URL) => {
-    const cwd = resolveCwd(ctx, {
+  const handleWatchSse = (_req: any, res: any, urlObj: URL) => {
+    const cwd = resolve(resolveCwd(ctx, {
       cwd: urlObj.searchParams.get('cwd') || '',
       sessionId: urlObj.searchParams.get('sessionId') || '',
-    })
+    }))
 
     res.writeHead(200, {
       'content-type': 'text/event-stream; charset=utf-8',
       'cache-control': 'no-cache, no-transform',
       connection: 'keep-alive',
     })
+    res.flushHeaders?.()
     res.write(': connected\n\n')
 
     let watcher: ReturnType<typeof watch> | null = null
@@ -195,6 +201,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     const cleanup = () => {
       if (closed) return
       closed = true
+      clearInterval(heartbeat)
       if (debounceTimer) clearTimeout(debounceTimer)
       try {
         watcher?.close()
@@ -209,6 +216,15 @@ export function apply(ctx: Context, config: Config = {}): void {
         cleanup()
       }
     }, 25_000)
+
+    const notifyDegraded = () => {
+      if (closed) return
+      try {
+        res.write('event: degraded\ndata: {"reason":"watch-error"}\n\n')
+      } catch {
+        cleanup()
+      }
+    }
 
     try {
       watcher = watch(cwd, { recursive: true }, (_eventType, filename) => {
@@ -227,21 +243,16 @@ export function apply(ctx: Context, config: Config = {}): void {
           } catch {
             cleanup()
           }
-        }, 400)
+        }, 350)
       })
       watcher.on('error', () => {
-        // 某些不支持 recursive watch 的环境静默降级，不拖垮服务
+        notifyDegraded()
       })
-    } catch {}
+    } catch {
+      notifyDegraded()
+    }
 
-    req.on('close', () => {
-      clearInterval(heartbeat)
-      cleanup()
-    })
-    res.on('close', () => {
-      clearInterval(heartbeat)
-      cleanup()
-    })
+    res.on('close', cleanup)
   }
 
   const handleRpc = async (req: any, res: any, prefix: string) => {
@@ -390,6 +401,24 @@ export function apply(ctx: Context, config: Config = {}): void {
       return
     }
 
+    if (method === 'files.searchContent') {
+      try {
+        const body = await readJsonBody(req)
+        const cwd = resolveCwd(ctx, body)
+        const query = String(body.query || '').trim()
+        const showHidden = typeof body.showHidden === 'boolean' ? body.showHidden : liveConfig.showHidden
+        const showIgnored = Boolean(body.showIgnored)
+        const customIgnored = Array.isArray(body.customIgnored)
+          ? body.customIgnored.map((s: any) => String(s).trim()).filter(Boolean)
+          : liveConfig.customIgnored
+        const result = await searchWorkspaceContent(cwd, query, { showHidden, showIgnored, customIgnored })
+        writeJson(res, 200, { ok: true, value: result })
+      } catch (err: any) {
+        writeJson(res, 500, { ok: false, error: { message: err?.message || String(err) } })
+      }
+      return
+    }
+
     if (method !== 'files.tree') {
       writeJson(res, 404, { ok: false, error: { message: `Unknown method: ${method}` } })
       return
@@ -397,7 +426,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
     try {
       const body = await readJsonBody(req)
-      const cwd = resolveCwd(ctx, body)
+      const cwd = resolve(resolveCwd(ctx, body))
       const showHidden = typeof body.showHidden === 'boolean' ? body.showHidden : liveConfig.showHidden
       const showIgnored = Boolean(body.showIgnored)
       const maxDepth = typeof body.maxDepth === 'number' && body.maxDepth > 0 ? body.maxDepth : liveConfig.maxDepth
@@ -406,7 +435,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         : liveConfig.customIgnored
       const forceRefresh = Boolean(body.forceRefresh)
 
-      const cacheKey = `${cwd}::${showHidden}::${showIgnored}::${maxDepth}::${customIgnored.join(',')}`
+      const cacheKey = `${normalizeCacheCwd(cwd)}::${showHidden}::${showIgnored}::${maxDepth}::${customIgnored.join(',')}`
       const now = Date.now()
       pruneExpiredCache(now)
 

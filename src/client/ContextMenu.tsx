@@ -10,13 +10,16 @@ import {
   IconFolder,
   IconNewFile,
   IconNewFolder,
+  IconTarget,
 } from './icons.js'
 import type { ContextMenuState, FileItem } from './types.js'
 
 interface ContextMenuProps {
   menu: ContextMenuState | null
+  isSearchActive?: boolean
   onClose: () => void
   onOpenOrJump: (item: FileItem) => void
+  onLocateInTree?: (item: FileItem) => void
   onMention: (e: React.MouseEvent, item: FileItem) => void
   onStartCreate: (parentPath: string, isDirectory: boolean) => void
   onStartRename: (item: FileItem) => void
@@ -29,8 +32,10 @@ interface ContextMenuProps {
 export function ContextMenu(props: ContextMenuProps): JSX.Element | null {
   const {
     menu,
+    isSearchActive = false,
     onClose,
     onOpenOrJump,
+    onLocateInTree,
     onMention,
     onStartCreate,
     onStartRename,
@@ -120,6 +125,20 @@ export function ContextMenu(props: ContextMenuProps): JSX.Element | null {
           <IconFolder size={13} />
           <span>{item.isDirectory ? m.ctxJumpDir : m.ctxOpenViewer}</span>
         </button>
+
+        {onLocateInTree && isSearchActive && (
+          <button
+            type="button"
+            className="dsh-files-ctx-item"
+            onClick={() => {
+              onLocateInTree(item)
+              onClose()
+            }}
+          >
+            <IconTarget size={13} />
+            <span>{m.ctxLocateInTree}</span>
+          </button>
+        )}
 
         <div className="dsh-files-ctx-sep" />
 

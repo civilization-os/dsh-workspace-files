@@ -12,6 +12,7 @@ import {
   syncConfigWithServer,
 } from './config.js'
 import { ContextMenu } from './ContextMenu.js'
+import { installDocumentFind } from './document-find.js'
 import { FileTreeRow } from './FileTreeRow.js'
 import { HighlightText } from './HighlightText.js'
 import { getMessages } from './i18n.js'
@@ -25,8 +26,11 @@ import {
   IconExpandAll,
   IconExplorer,
   IconExternalApp,
+  IconEye,
+  IconEyeOff,
   IconFolder,
   IconList,
+  IconMore,
   IconNewFile,
   IconNewFolder,
   IconRefresh,
@@ -50,6 +54,8 @@ import {
   searchFlatItems,
 } from './tree-utils.js'
 import type {
+  ContentSearchHit,
+  ContentSearchResult,
   ContextMenuState,
   FileItem,
   InlinePromptState,
@@ -105,10 +111,15 @@ function WorkspaceFilesTabBody(props: any): JSX.Element {
     <WorkspaceFilesView
       sessionId={sessionId}
       cwd={sessionCwd}
-      onOpenFile={(filePath: string) => {
+      onOpenFile={(filePath: string, line?: number) => {
         if (tabActions?.openResource && sessionId) {
           const normalized = filePath.replace(/\\/g, '/').replace(/^\.?\//, '')
-          tabActions.openResource(`dsh-resource://file/session/${encodeURIComponent(sessionId)}/${encodeURIComponent(normalized)}`)
+          const url = `dsh-resource://file/session/${encodeURIComponent(sessionId)}/${encodeURIComponent(normalized)}`
+          if (typeof line === 'number' && line > 0) {
+            tabActions.openResource(url, { params: { line } })
+          } else {
+            tabActions.openResource(url)
+          }
         }
       }}
     />
@@ -153,6 +164,8 @@ export function apply(ctx: Context): void {
       key: OFFICIAL_FILES_TAB_ID,
     }, WorkspaceFilesSettingsCard)), 'dsh-workspace-files: settings card')
   }
+
+  ctx.effect(() => installDocumentFind(), 'dsh-workspace-files: document preview Ctrl+F')
 }
 
 export { WorkspaceFilesSettingsCard, loadWorkspaceFilesConfig, saveWorkspaceFilesConfig }
@@ -197,7 +210,7 @@ function WorkspaceFilesView({
 }: {
   sessionId?: string
   cwd?: string
-  onOpenFile: (path: string) => void
+  onOpenFile: (path: string, line?: number) => void
 }): JSX.Element {
   const m = getMessages()
   const [data, setData] = useState<WorkspaceFilesResult | null>(null)
@@ -208,8 +221,19 @@ function WorkspaceFilesView({
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => new Set())
   const [selectedPath, setSelectedPath] = useState<string | null>(null)
   const [focusedPath, setFocusedPath] = useState<string | null>(null)
+  const [locatedPath, setLocatedPath] = useState<string | null>(null)
+  const locatedTimerRef = useRef<number | null>(null)
+  const [contentSearchEnabled, setContentSearchEnabled] = useState(false)
+  const [contentHits, setContentHits] = useState<ContentSearchHit[]>([])
+  const [contentTruncated, setContentTruncated] = useState(false)
+  const [contentLoading, setContentLoading] = useState(false)
+  const contentReqIdRef = useRef(0)
+  const treeReqIdRef = useRef(0)
+  const [treeRefreshTick, setTreeRefreshTick] = useState(0)
   const [activeConfig, setActiveConfig] = useState<WorkspaceFilesConfig>(() => loadWorkspaceFilesConfig())
   const [searchViewMode, setSearchViewMode] = useState<'flat' | 'tree'>('flat')
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false)
+  const moreMenuRef = useRef<HTMLDivElement | null>(null)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const [inlinePrompt, setInlinePrompt] = useState<InlinePromptState | null>(null)
   const [inlineInputVal, setInlineInputVal] = useState('')
@@ -253,6 +277,70 @@ function WorkspaceFilesView({
   }, [])
 
   useEffect(() => {
+    if (!moreMenuOpen) return
+    const onPointerDown = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false)
+      }
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setMoreMenuOpen(false)
+      }
+    }
+    window.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('keydown', onKey, true)
+    }
+  }, [moreMenuOpen])
+
+  useEffect(() => {
+    return () => {
+      if (locatedTimerRef.current) window.clearTimeout(locatedTimerRef.current)
+      if (toastTimer.current) window.clearTimeout(toastTimer.current)
+    }
+  }, [])
+
+  // Debounced on-demand content search (disabled by default, requires >=2 chars)
+  useEffect(() => {
+    const trimmed = inputQuery.trim()
+    if (!contentSearchEnabled || trimmed.length < 2 || !cwd) {
+      contentReqIdRef.current += 1
+      setContentHits([])
+      setContentTruncated(false)
+      setContentLoading(false)
+      return
+    }
+    const reqId = ++contentReqIdRef.current
+    if (treeRefreshTick === 0) setContentLoading(true)
+    const timer = window.setTimeout(() => {
+      void call<ContentSearchResult>('files.searchContent', {
+        sessionId,
+        cwd,
+        query: trimmed,
+        showHidden,
+        customIgnored: activeConfig.customIgnored,
+      })
+        .then(res => {
+          if (reqId !== contentReqIdRef.current) return
+          setContentHits(res?.hits || [])
+          setContentTruncated(Boolean(res?.truncated))
+          setContentLoading(false)
+        })
+        .catch(() => {
+          if (reqId !== contentReqIdRef.current) return
+          setContentHits([])
+          setContentTruncated(false)
+          setContentLoading(false)
+        })
+    }, 320)
+    return () => window.clearTimeout(timer)
+  }, [contentSearchEnabled, inputQuery, cwd, sessionId, showHidden, activeConfig.customIgnored, treeRefreshTick])
+
+  useEffect(() => {
     if (inlinePrompt) {
       setTimeout(() => {
         inlineInputRef.current?.focus()
@@ -276,6 +364,7 @@ function WorkspaceFilesView({
   }, [])
 
   const loadTree = useCallback(async (quiet = false, forceRefresh = false) => {
+    const reqId = ++treeReqIdRef.current
     if (!quiet) setLoading(true)
     setError(null)
     try {
@@ -287,6 +376,7 @@ function WorkspaceFilesView({
         customIgnored: activeConfig.customIgnored,
         forceRefresh,
       })
+      if (reqId !== treeReqIdRef.current) return
       setData(res)
 
       const resolvedRoot = res.root || cwd || 'default'
@@ -299,9 +389,10 @@ function WorkspaceFilesView({
         if (bodyRef.current) bodyRef.current.scrollTop = 0
       }
     } catch (err: any) {
+      if (reqId !== treeReqIdRef.current) return
       setError(err?.message || '无法加载文件列表')
     } finally {
-      if (!quiet) setLoading(false)
+      if (!quiet && reqId === treeReqIdRef.current) setLoading(false)
     }
   }, [sessionId, cwd, activeConfig.showHidden, activeConfig.maxDepth, activeConfig.customIgnored])
 
@@ -309,32 +400,80 @@ function WorkspaceFilesView({
     void loadTree()
   }, [loadTree])
 
-  // 真实文件监听（SSE 推送）+ 窗口聚焦静默刷新兜底
+  // 真实文件监听（SSE 推送）+ 断线降级轮询 + 窗口聚焦强制静默刷新
   useEffect(() => {
     const watchCwd = data?.root || cwd
     let es: EventSource | null = null
+    let changeDebounceTimer: number | null = null
+    let fallbackPollTimer: number | null = null
+    let degraded = false
+
+    const triggerQuietRefresh = () => {
+      if (changeDebounceTimer !== null) window.clearTimeout(changeDebounceTimer)
+      changeDebounceTimer = window.setTimeout(() => {
+        changeDebounceTimer = null
+        lastSilentRefreshRef.current = Date.now()
+        void loadTree(true, true)
+        setTreeRefreshTick(t => t + 1)
+      }, 250)
+    }
+
+    const startFallbackPoll = () => {
+      if (fallbackPollTimer !== null) return
+      fallbackPollTimer = window.setInterval(() => {
+        if (document.visibilityState === 'hidden') return
+        lastSilentRefreshRef.current = Date.now()
+        void loadTree(true, true)
+        setTreeRefreshTick(t => t + 1)
+      }, 10_000)
+    }
+
+    const stopFallbackPoll = () => {
+      if (fallbackPollTimer !== null) {
+        window.clearInterval(fallbackPollTimer)
+        fallbackPollTimer = null
+      }
+    }
+
     if (watchCwd && typeof EventSource !== 'undefined') {
       try {
         const params = new URLSearchParams({ cwd: watchCwd })
         if (sessionId) params.set('sessionId', sessionId)
         es = new EventSource(`/dsh-workspace-files/api/files.watch?${params.toString()}`)
-        es.addEventListener('change', () => {
-          void loadTree(true, true)
+        es.addEventListener('open', () => {
+          if (!degraded) stopFallbackPoll()
         })
-      } catch {}
+        es.addEventListener('change', () => {
+          triggerQuietRefresh()
+        })
+        es.addEventListener('degraded', () => {
+          degraded = true
+          startFallbackPoll()
+        })
+        es.addEventListener('error', () => {
+          startFallbackPoll()
+        })
+      } catch {
+        startFallbackPoll()
+      }
+    } else if (watchCwd) {
+      startFallbackPoll()
     }
 
     const maybeRefresh = () => {
       if (document.visibilityState === 'hidden') return
       const now = Date.now()
-      if (now - lastSilentRefreshRef.current < 3000) return
+      if (now - lastSilentRefreshRef.current < 1500) return
       lastSilentRefreshRef.current = now
-      void loadTree(true, false)
+      void loadTree(true, true)
+      setTreeRefreshTick(t => t + 1)
     }
     window.addEventListener('focus', maybeRefresh)
     document.addEventListener('visibilitychange', maybeRefresh)
 
     return () => {
+      if (changeDebounceTimer !== null) window.clearTimeout(changeDebounceTimer)
+      stopFallbackPoll()
       try {
         es?.close()
       } catch {}
@@ -384,10 +523,10 @@ function WorkspaceFilesView({
     saveStoredExpandedPaths(data?.root || cwd, empty)
   }, [data?.root, cwd])
 
-  const handleOpenFileAndSelect = useCallback((filePath: string) => {
+  const handleOpenFileAndSelect = useCallback((filePath: string, line?: number) => {
     setSelectedPath(filePath)
     setFocusedPath(filePath)
-    onOpenFile(filePath)
+    onOpenFile(filePath, line)
   }, [onOpenFile])
 
   // 展开某路径的全部祖先目录并在树形视图中定位
@@ -413,6 +552,9 @@ function WorkspaceFilesView({
 
     setSelectedPath(targetPath)
     setFocusedPath(targetPath)
+    setLocatedPath(targetPath)
+    if (locatedTimerRef.current) window.clearTimeout(locatedTimerRef.current)
+    locatedTimerRef.current = window.setTimeout(() => setLocatedPath(null), 1400)
     pendingScrollTargetRef.current = targetPath
     setInputQuery('')
     showToastMsg(isDir ? m.toastLocatedDir(targetPath) : m.toastLocatedFile(targetPath))
@@ -602,9 +744,18 @@ function WorkspaceFilesView({
   useEffect(() => {
     const target = pendingScrollTargetRef.current
     if (!target || isSearchActive || !bodyRef.current) return
-    const idx = visibleFlatRows.findIndex(r => r.path === target)
+    let idx = visibleFlatRows.findIndex(r => r.path === target)
+    if (idx === -1) {
+      idx = visibleFlatRows.findIndex(r => r.path.startsWith(`${target}/`))
+    }
     if (idx !== -1) {
       pendingScrollTargetRef.current = null
+      const matched = visibleFlatRows[idx]
+      if (matched.path !== target) {
+        setSelectedPath(matched.path)
+        setFocusedPath(matched.path)
+        setLocatedPath(matched.path)
+      }
       const top = Math.max(0, idx * TREE_ROW_HEIGHT - viewportHeight / 2 + TREE_ROW_HEIGHT / 2)
       bodyRef.current.scrollTo({ top, behavior: 'smooth' })
     }
@@ -776,24 +927,36 @@ function WorkspaceFilesView({
           <input
             ref={searchInputRef}
             type="text"
-            className="dsh-files-search-input"
-            placeholder={m.searchPlaceholder}
+            className={`dsh-files-search-input${contentSearchEnabled ? ' has-content-toggle' : ''}`}
+            placeholder={contentSearchEnabled ? m.searchContentPlaceholder : m.searchPlaceholder}
             value={inputQuery}
             onChange={e => setInputQuery(e.target.value)}
             onKeyDown={e => {
               if (e.key === 'Escape') setInputQuery('')
             }}
           />
-          {inputQuery && (
+          <div className="dsh-files-search-suffix">
+            {inputQuery && (
+              <button
+                type="button"
+                className="dsh-files-clear-btn"
+                onClick={() => setInputQuery('')}
+                title={m.clearSearch}
+                aria-label={m.clearSearch}
+              >
+                <IconClose size={12} />
+              </button>
+            )}
             <button
               type="button"
-              className="dsh-files-clear-btn"
-              onClick={() => setInputQuery('')}
-              title={m.clearSearch}
+              className={`dsh-files-content-toggle${contentSearchEnabled ? ' is-active' : ''}`}
+              aria-pressed={contentSearchEnabled}
+              title={contentSearchEnabled ? m.contentToggleOnTip : m.contentToggleOffTip}
+              onClick={() => setContentSearchEnabled(prev => !prev)}
             >
-              <IconClose size={12} />
+              {m.contentToggleLabel}
             </button>
-          )}
+          </div>
         </div>
 
         <div className="dsh-files-toolbar-btns">
@@ -813,62 +976,137 @@ function WorkspaceFilesView({
                 className="dsh-files-tool-btn"
                 onClick={() => handleStartCreate(getCreateTargetDir(), false)}
                 title={m.newFile}
+                aria-label={m.newFile}
               >
                 <IconNewFile size={13} />
               </button>
               <button
                 type="button"
                 className="dsh-files-tool-btn"
-                onClick={() => handleStartCreate(getCreateTargetDir(), true)}
-                title={m.newFolder}
-              >
-                <IconNewFolder size={13} />
-              </button>
-              <button
-                type="button"
-                className="dsh-files-tool-btn"
-                onClick={handleLocateActiveFile}
-                disabled={!selectedPath}
-                title={m.locateActive}
-              >
-                <IconTarget size={13} />
-              </button>
-              <button
-                type="button"
-                className="dsh-files-tool-btn"
-                onClick={handleExpandAll}
-                title={m.expandAll}
-              >
-                <IconExpandAll size={13} />
-              </button>
-              <button
-                type="button"
-                className="dsh-files-tool-btn"
                 onClick={handleCollapseAll}
                 title={m.collapseAll}
+                aria-label={m.collapseAll}
               >
                 <IconCollapseAll size={13} />
               </button>
             </>
           )}
 
-          <button
-            type="button"
-            className={`dsh-files-tool-btn ${showHidden ? 'is-active' : ''}`}
-            onClick={handleToggleHidden}
-            title={showHidden ? m.hideHidden : m.showHidden}
-          >
-            <span style={{ fontSize: 10.5, fontWeight: 700 }}>.*</span>
-          </button>
-          <button
-            type="button"
-            className="dsh-files-tool-btn"
-            onClick={() => void loadTree(false, true)}
-            disabled={loading}
-            title={m.refreshTree}
-          >
-            <IconRefresh size={13} />
-          </button>
+          <div className="dsh-files-more-wrap" ref={moreMenuRef}>
+            <button
+              type="button"
+              className={`dsh-files-tool-btn${moreMenuOpen ? ' is-active' : ''}`}
+              onClick={() => setMoreMenuOpen(prev => !prev)}
+              title={m.moreActions}
+              aria-label={m.moreActions}
+              aria-haspopup="menu"
+              aria-expanded={moreMenuOpen}
+            >
+              <IconMore size={14} />
+            </button>
+
+            {moreMenuOpen && (
+              <div className="dsh-files-ctx-menu dsh-files-more-menu" role="menu">
+                <button
+                  type="button"
+                  className="dsh-files-ctx-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false)
+                    handleStartCreate(getCreateTargetDir(), false)
+                  }}
+                >
+                  <IconNewFile size={13} />
+                  <span>{m.newFile}</span>
+                </button>
+                <button
+                  type="button"
+                  className="dsh-files-ctx-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false)
+                    handleStartCreate(getCreateTargetDir(), true)
+                  }}
+                >
+                  <IconNewFolder size={13} />
+                  <span>{m.newFolder}</span>
+                </button>
+                <button
+                  type="button"
+                  className="dsh-files-ctx-item"
+                  role="menuitem"
+                  disabled={!selectedPath}
+                  onClick={() => {
+                    setMoreMenuOpen(false)
+                    handleLocateActiveFile()
+                  }}
+                >
+                  <IconTarget size={13} />
+                  <span>{m.locateActive}</span>
+                </button>
+
+                <div className="dsh-files-ctx-sep" />
+
+                <button
+                  type="button"
+                  className="dsh-files-ctx-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false)
+                    handleExpandAll()
+                  }}
+                >
+                  <IconExpandAll size={13} />
+                  <span>{m.expandAll}</span>
+                </button>
+                <button
+                  type="button"
+                  className="dsh-files-ctx-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false)
+                    handleCollapseAll()
+                  }}
+                >
+                  <IconCollapseAll size={13} />
+                  <span>{m.collapseAll}</span>
+                </button>
+
+                <div className="dsh-files-ctx-sep" />
+
+                <button
+                  type="button"
+                  className="dsh-files-ctx-item"
+                  role="menuitemcheckbox"
+                  aria-checked={showHidden}
+                  onClick={() => {
+                    setMoreMenuOpen(false)
+                    handleToggleHidden()
+                  }}
+                >
+                  {showHidden ? <IconEye size={13} /> : <IconEyeOff size={13} />}
+                  <span>{m.showHiddenMenu}</span>
+                  {showHidden && (
+                    <span className="dsh-files-ctx-check"><IconCheck size={12} /></span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="dsh-files-ctx-item"
+                  role="menuitem"
+                  disabled={loading}
+                  onClick={() => {
+                    setMoreMenuOpen(false)
+                    void loadTree(false, true)
+                  }}
+                  title={m.refreshTree}
+                >
+                  <IconRefresh size={13} />
+                  <span>{m.refreshTreeMenu}</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -962,11 +1200,13 @@ function WorkspaceFilesView({
             <div className="dsh-files-spinner" />
             <span>{m.indexing}</span>
           </div>
-        ) : isSearchActive && flatSearchResult.totalMatched === 0 ? (
+        ) : isSearchActive && flatSearchResult.totalMatched === 0 && !(contentSearchEnabled && (contentLoading || contentHits.length > 0)) ? (
           <div className="dsh-files-empty">
             <div className="dsh-files-empty-icon"><IconFolder size={28} /></div>
             <div className="dsh-files-empty-title">{m.noMatchTitle}</div>
-            <div className="dsh-files-empty-detail">{m.noMatchDetail}</div>
+            <div className="dsh-files-empty-detail">
+              {contentSearchEnabled && deferredQuery.length < 2 ? m.contentMinChars : m.noMatchDetail}
+            </div>
           </div>
         ) : !isSearchActive && (!data || data.items.length === 0) ? (
           <div className="dsh-files-empty">
@@ -975,9 +1215,11 @@ function WorkspaceFilesView({
             <div className="dsh-files-empty-detail">{m.emptyDetail}</div>
           </div>
         ) : (
+          <>
+          {totalCount > 0 && (
           <div
             className="dsh-files-virtual-spacer"
-            style={{ height: `${totalCount * rowHeight + 44}px` }}
+            style={{ height: `${totalCount * rowHeight + (isSearchActive && contentSearchEnabled ? 12 : 44)}px` }}
           >
             <div
               className="dsh-files-virtual-window"
@@ -1031,36 +1273,24 @@ function WorkspaceFilesView({
                         <div className="dsh-files-row-actions">
                           <button
                             type="button"
+                            className="dsh-files-action-btn dsh-files-action-locate"
+                            onClick={e => {
+                              e.stopPropagation()
+                              locatePathInTree(item.path, item.isDirectory)
+                            }}
+                            title={m.locateInTreeTip}
+                            aria-label={m.locateInTreeTip}
+                          >
+                            <IconTarget size={12} />
+                          </button>
+                          <button
+                            type="button"
                             className="dsh-files-action-btn dsh-files-action-at"
                             onClick={e => handleMention(e, item)}
                             title={item.isDirectory ? m.mentionDirTip : m.mentionFileTip}
+                            aria-label={item.isDirectory ? m.mentionDirTip : m.mentionFileTip}
                           >
                             <IconAt size={12} />
-                            <span className="dsh-files-action-at-text">{m.atShort}</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="dsh-files-action-btn"
-                            onClick={e => handleRevealInExplorer(e, item)}
-                            title={item.isDirectory ? m.revealDirTip : m.revealFileTip}
-                          >
-                            <IconExplorer size={12} />
-                          </button>
-                          <button
-                            type="button"
-                            className="dsh-files-action-btn"
-                            onClick={e => handleOpenDefaultApp(e, item)}
-                            title={m.openDefaultTip}
-                          >
-                            <IconExternalApp size={12} />
-                          </button>
-                          <button
-                            type="button"
-                            className="dsh-files-action-btn"
-                            onClick={e => handleCopyRelPath(e, item.path)}
-                            title={m.copyRelTip}
-                          >
-                            <IconCopy size={12} />
                           </button>
                         </div>
                       </div>
@@ -1073,6 +1303,12 @@ function WorkspaceFilesView({
                       query={deferredQuery}
                       isSelected={selectedPath === row.path}
                       isFocused={focusedPath === row.path}
+                      isLocated={locatedPath === row.path}
+                      showLocate={isSearchActive}
+                      onLocate={(e, item) => {
+                        e.stopPropagation()
+                        locatePathInTree(item.path, item.isDirectory)
+                      }}
                       onSelect={p => {
                         setSelectedPath(p)
                         setFocusedPath(p)
@@ -1088,12 +1324,80 @@ function WorkspaceFilesView({
                   ))}
             </div>
           </div>
+          )}
+
+        {/* Content Search Results Section (shown below name matches when enabled) */}
+        {isSearchActive && contentSearchEnabled && deferredQuery.length >= 2 && (contentLoading || contentHits.length > 0) && (
+          <div className="dsh-files-content-section">
+            <div className="dsh-files-content-head">
+              {contentLoading ? (
+                <span className="dsh-files-content-loading">
+                  <span className="dsh-files-mini-spinner" />
+                  <span>{m.contentSearching}</span>
+                </span>
+              ) : (
+                <span>{m.contentMatchedSummary(contentHits.length, contentTruncated)}</span>
+              )}
+            </div>
+            {!contentLoading && contentHits.map(hit => {
+              const hitItem: FileItem = { name: hit.name, path: hit.path, isDirectory: false }
+              const isSelected = selectedPath === hit.path
+              return (
+                <div
+                  key={`content:${hit.path}:${hit.line}`}
+                  className={`dsh-files-flat-row dsh-files-content-row${isSelected ? ' is-selected' : ''}`}
+                  onClick={() => handleOpenFileAndSelect(hit.path, hit.line)}
+                  onContextMenu={e => handleContextMenu(e, hitItem)}
+                  title={`${hit.path}:${hit.line}`}
+                >
+                  <span className="dsh-files-flat-icon">
+                    <FileGlyphIcon filename={hit.name} size={14} />
+                  </span>
+                  <div className="dsh-files-flat-info">
+                    <div className="dsh-files-flat-top">
+                      <span className="dsh-files-flat-name">{hit.name}</span>
+                      <span className="dsh-files-line-badge">{m.lineTag(hit.line)}</span>
+                    </div>
+                    <div className="dsh-files-content-preview">
+                      <HighlightText text={hit.preview} query={deferredQuery} />
+                    </div>
+                  </div>
+                  <div className="dsh-files-row-actions">
+                    <button
+                      type="button"
+                      className="dsh-files-action-btn dsh-files-action-locate"
+                      onClick={e => {
+                        e.stopPropagation()
+                        locatePathInTree(hit.path, false)
+                      }}
+                      title={m.locateInTreeTip}
+                      aria-label={m.locateInTreeTip}
+                    >
+                      <IconTarget size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="dsh-files-action-btn dsh-files-action-at"
+                      onClick={e => handleMention(e, hitItem)}
+                      title={m.mentionFileTip}
+                      aria-label={m.mentionFileTip}
+                    >
+                      <IconAt size={12} />
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
+          </>
         )}
       </div>
 
       {/* Right-Click Context Menu */}
       <ContextMenu
         menu={contextMenu}
+        isSearchActive={isSearchActive}
         onClose={() => setContextMenu(null)}
         onOpenOrJump={item => {
           if (item.isDirectory) {
@@ -1107,6 +1411,7 @@ function WorkspaceFilesView({
             handleOpenFileAndSelect(item.path)
           }
         }}
+        onLocateInTree={item => locatePathInTree(item.path, item.isDirectory)}
         onMention={handleMention}
         onStartCreate={handleStartCreate}
         onStartRename={handleStartRename}

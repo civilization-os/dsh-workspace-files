@@ -61,8 +61,9 @@ export function IconCollapseAll({ size = 13 }: { size?: number }): JSX.Element {
 
 export function IconRefresh({ size = 13 }: { size?: number }): JSX.Element {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
-      <path fillRule="evenodd" d="M8 2.5a5.5 5.5 0 105.006 3.238.75.75 0 011.378-.592A7 7 0 118 1v1.5a.75.75 0 01-1.28.53L4.47 1.28a.75.75 0 010-1.06l2.25-1.75A.75.75 0 018-.75V1a7 7 0 010 1.5z" />
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
+      <path d="M13.5 8a5.5 5.5 0 11-1.6-3.9L13.5 5.7" />
+      <polyline points="13.5 2.5 13.5 5.7 10.3 5.7" />
     </svg>
   )
 }
@@ -262,6 +263,35 @@ export function IconEdit({ size = 13 }: { size?: number }): JSX.Element {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
       <path d="M11.5 2.5a1.5 1.5 0 012.12 2.12L5.5 12.74l-3 .76.76-3L11.5 2.5z" />
+    </svg>
+  )
+}
+
+export function IconEye({ size = 13 }: { size?: number }): JSX.Element {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
+      <path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z" />
+      <circle cx="8" cy="8" r="2" />
+    </svg>
+  )
+}
+
+export function IconEyeOff({ size = 13 }: { size?: number }): JSX.Element {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
+      <path d="M6.4 3.7A6.7 6.7 0 018 3.5c4.1 0 6.5 4.5 6.5 4.5a11.3 11.3 0 01-2.1 2.7" />
+      <path d="M9.6 12.3A6.7 6.7 0 018 12.5C3.9 12.5 1.5 8 1.5 8a11.3 11.3 0 012.6-3.1" />
+      <line x1="2.2" y1="2.2" x2="13.8" y2="13.8" />
+    </svg>
+  )
+}
+
+export function IconMore({ size = 14 }: { size?: number }): JSX.Element {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" style={{ display: 'inline-block', verticalAlign: 'middle', flexShrink: 0 }}>
+      <circle cx="3.2" cy="8" r="1.25" />
+      <circle cx="8" cy="8" r="1.25" />
+      <circle cx="12.8" cy="8" r="1.25" />
     </svg>
   )
 }

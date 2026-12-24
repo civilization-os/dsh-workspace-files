@@ -73,8 +73,8 @@ export function WorkspaceFilesSettingsCard(props?: { view?: string }): JSX.Eleme
         className="dsh-wf-header"
         onClick={() => setOpen(!open)}
       >
-        <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-          <IconFolder size={22} />
+        <span className="dsh-wf-icon-box">
+          <IconFolder size={18} />
         </span>
         <div className="dsh-wf-head-text">
           <div className="dsh-wf-name">
@@ -130,6 +130,7 @@ export function WorkspaceFilesSettingsCard(props?: { view?: string }): JSX.Eleme
               <label className="dsh-wf-toggle">
                 <input
                   type="checkbox"
+                  aria-label={m.settingsShowHidden}
                   checked={config.showHidden}
                   onChange={() => updateConfig({ showHidden: !config.showHidden })}
                 />
@@ -149,6 +150,7 @@ export function WorkspaceFilesSettingsCard(props?: { view?: string }): JSX.Eleme
               <label className="dsh-wf-toggle">
                 <input
                   type="checkbox"
+                  aria-label={m.settingsCompactFolders}
                   checked={config.compactFolders}
                   onChange={() => updateConfig({ compactFolders: !config.compactFolders })}
                 />
@@ -167,8 +169,7 @@ export function WorkspaceFilesSettingsCard(props?: { view?: string }): JSX.Eleme
             <div className="dsh-wf-ctrl">
               <input
                 type="text"
-                className="dsh-wf-input"
-                style={{ width: 170, textAlign: 'left' }}
+                className="dsh-wf-input dsh-wf-input-wide"
                 placeholder={m.settingsCustomIgnoredPlaceholder}
                 value={ignoredText}
                 onChange={e => setIgnoredText(e.target.value)}
